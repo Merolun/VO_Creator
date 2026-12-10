@@ -19,7 +19,7 @@ from vo_creator.config import AppConfig, VoiceAssignment, default_config_path, l
 from vo_creator.elevenlabs import API_KEY_ENV_VAR, SpeechSynthesizer, VoiceDesigner, VoicePreview
 from vo_creator.elevenlabs_tts import ElevenLabsSpeechClient
 from vo_creator.elevenlabs_voice_design import ElevenLabsVoiceDesignClient
-from vo_creator.errors import ConfigError, VoCreatorError
+from vo_creator.errors import AuthenticationError, ConfigError, VoCreatorError
 from vo_creator.fake_elevenlabs import FakeElevenLabs
 from vo_creator.http_transport import UrllibTransport
 from vo_creator.models import INTENSITY_SCALES
@@ -52,11 +52,14 @@ def make_clients(api_key: str, env: Mapping[str, str] = os.environ) -> Clients:
     """Build the ElevenLabs clients: the fake one when `VO_CREATOR_FAKE_CLIENT` is set, else the real ones.
 
     Raises:
-        AuthenticationError: Real clients with an empty `api_key`.
+        AuthenticationError: Real clients with an empty `api_key`, or one containing spaces or line breaks.
     """
     if env.get(FAKE_CLIENT_ENV_VAR):
         fake = FakeElevenLabs()
         return fake, fake
+    if any(char.isspace() for char in api_key):
+        # A key pasted with extra text would otherwise fail deep in urllib as "Invalid header value".
+        raise AuthenticationError("la clé contient des espaces ou des retours à la ligne : recollez uniquement la clé.")
     transport = UrllibTransport()
     return ElevenLabsSpeechClient(api_key, transport), ElevenLabsVoiceDesignClient(api_key, transport)
 
@@ -172,7 +175,8 @@ class VoiceDialog(tk.Toplevel):
 
 def play_wav(wav_audio: bytes) -> None:
     """Play a WAV file held in memory, without blocking the window."""
-    winsound.PlaySound(wav_audio, winsound.SND_MEMORY | winsound.SND_ASYNC)
+    # winsound refuses SND_ASYNC with SND_MEMORY: play synchronously in a daemon thread instead.
+    threading.Thread(target=winsound.PlaySound, args=(wav_audio, winsound.SND_MEMORY), daemon=True).start()
 
 
 class App:
@@ -211,7 +215,6 @@ class App:
             "assets": tk.StringVar(value=str(c.assets_root or "")),
             "template": tk.StringVar(value=str(c.template_path or "")),
             "output": tk.StringVar(value=str(c.output_root or "")),
-            "prefix": tk.StringVar(value=c.project_prefix),
             "scale": tk.IntVar(value=c.prompt.intensity_scale),
             "api_key": tk.StringVar(value=api_key),
             "force": tk.BooleanVar(value=False),
@@ -236,8 +239,6 @@ class App:
         self._sheet_box = ttk.Combobox(box, textvariable=self._vars["sheet"], width=40)
         self._sheet_box.grid(row=4, column=1, sticky="w", padx=4)
         ttk.Button(box, text="Charger l'onglet", command=self._load_sheet).grid(row=4, column=2)
-        ttk.Label(box, text="Préfixe de projet").grid(row=5, column=0, sticky="w")
-        ttk.Entry(box, textvariable=self._vars["prefix"], width=20).grid(row=5, column=1, sticky="w", padx=4)
         ttk.Label(box, text="Échelle d'intensité").grid(row=6, column=0, sticky="w")
         scales = ttk.Frame(box)
         scales.grid(row=6, column=1, sticky="w")
@@ -295,7 +296,7 @@ class App:
         prompt = parse_onomatopoeia(self._onomatopoeia.get("1.0", "end"), scale)
         return FormValues(
             self._vars["spreadsheet"].get(), self._vars["sheet"].get(), self._vars["assets"].get(),
-            self._vars["template"].get(), self._vars["output"].get(), self._vars["prefix"].get(),
+            self._vars["template"].get(), self._vars["output"].get(),
             prompt, self._vars["force"].get(),
         )
 

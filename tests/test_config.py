@@ -26,7 +26,6 @@ class ConfigTest(unittest.TestCase):
             spreadsheet_path=Path("C:/Demo/vo.xlsx"),
             sheet_name="Testchar",
             output_root=Path("C:/Demo/Out"),
-            project_prefix="Demo",
             prompt=PromptSettings(10, (OnomatopoeiaRule(("Jump",), ("Hop!",)),), ("Hm…",)),
             voices={"Testchar": VoiceAssignment("voice-1", "Gruff old dwarf")},
         )
@@ -34,9 +33,9 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(load_config(self.path), config)
 
     def test_missing_keys_take_defaults(self) -> None:
-        self._write({"project_prefix": "Demo"})
+        self._write({"sheet_name": "Demo"})
         config = load_config(self.path)
-        self.assertEqual(config.project_prefix, "Demo")
+        self.assertEqual(config.sheet_name, "Demo")
         self.assertEqual(config.prompt, AppConfig().prompt)
         self.assertIsNone(config.assets_root)
 

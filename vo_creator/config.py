@@ -41,7 +41,6 @@ class AppConfig:
     assets_root: Path | None = None
     template_path: Path | None = None
     output_root: Path | None = None
-    project_prefix: str = ""
     prompt: PromptSettings = PromptSettings(
         DEFAULT_INTENSITY_SCALE, DEFAULT_ONOMATOPOEIA, DEFAULT_FALLBACK_ONOMATOPOEIA
     )
@@ -96,7 +95,6 @@ def _to_dict(config: AppConfig) -> dict:
     # Whitelist of fields: the API key can never be serialized.
     data: dict = {key: _path_text(getattr(config, key)) for key in _PATH_KEYS}
     data["sheet_name"] = config.sheet_name
-    data["project_prefix"] = config.project_prefix
     data["intensity_scale"] = config.prompt.intensity_scale
     data["onomatopoeia"] = [{"keywords": list(r.keywords), "sounds": list(r.sounds)} for r in config.prompt.onomatopoeia]
     data["default_onomatopoeia"] = list(config.prompt.default_onomatopoeia)
@@ -110,7 +108,6 @@ def _from_dict(data: dict) -> AppConfig:
     return AppConfig(
         **paths,
         sheet_name=_text(data.get("sheet_name", defaults.sheet_name)),
-        project_prefix=_text(data.get("project_prefix", defaults.project_prefix)),
         prompt=_prompt_settings(data, defaults.prompt),
         voices={_text(name): _voice(value) for name, value in data.get("voices", {}).items()},
     )

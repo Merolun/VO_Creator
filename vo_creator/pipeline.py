@@ -111,13 +111,11 @@ class ExecutionRequest:
         voices: voice_id per character.
         template_path: REAPER template (.rpp).
         output_root: Same output folder as in `PlanRequest`.
-        project_prefix: Project name prefix, e.g. "Demo".
     """
 
     voices: Mapping[str, str]
     template_path: Path
     output_root: Path
-    project_prefix: str
 
 
 class ProgressKind(enum.Enum):
@@ -301,7 +299,7 @@ class _Run:
         if not character.to_generate:
             return
         name = character.character
-        paths = run_paths(self.request.output_root, self.request.project_prefix, name, self.started_at)
+        paths = run_paths(self.request.output_root, name, self.started_at)
         paths.audio_folder.mkdir(parents=True, exist_ok=True)
         items = []
         for planned in character.to_generate:

@@ -77,11 +77,11 @@ class PipelineCase(unittest.TestCase):
 
     def run_plan(self, plan: pipeline.Plan | None = None, voices=None, template=TEMPLATE_PATH) -> pipeline.RunReport:
         voices = {"Testchar": "v-test", "Otherchar": "v-other"} if voices is None else voices
-        request = ExecutionRequest(voices, template, self.output, "Demo")
+        request = ExecutionRequest(voices, template, self.output)
         return execute_run(plan or self.plan(), request, self.client, self.clock, self.events.append, self.sleeps.append)
 
     def run_folder(self, character: str = "Testchar") -> Path:
-        return self.output / character / f"Demo_{character}_{STAMP}"
+        return self.output / character / f"{character}_{STAMP}"
 
     def kinds(self) -> list[ProgressKind]:
         return [event.kind for event in self.events]
@@ -140,7 +140,7 @@ class GenerationTest(PipelineCase):
         self.assertEqual(report.skipped_existing, (EXISTING,))
         self.assertEqual((report.failed, report.stopped_reason, report.used_fallback_format), ((), None, False))
         self.assertEqual(report.needs_review, tuple(TESTCHAR_FILES[3:]))
-        self.assertEqual(report.projects, (self.run_folder() / f"Demo_Testchar_{STAMP}.rpp",))
+        self.assertEqual(report.projects, (self.run_folder() / f"Testchar_{STAMP}.rpp",))
 
     def test_progress_is_reported_per_file_then_project(self) -> None:
         self.run_plan()
@@ -167,7 +167,7 @@ class GenerationTest(PipelineCase):
 
 class ProjectTest(PipelineCase):
     def read_project(self, character: str = "Testchar") -> str:
-        return (self.run_folder(character) / f"Demo_{character}_{STAMP}.rpp").read_text(encoding="utf-8")
+        return (self.run_folder(character) / f"{character}_{STAMP}.rpp").read_text(encoding="utf-8")
 
     def test_tracks_positions_and_regions(self) -> None:
         self.run_plan()
@@ -226,7 +226,7 @@ class RetryTest(PipelineCase):
         self.assertEqual(self.events[3].done, 1)
 
     def read_text_of_project(self) -> str:
-        return (self.run_folder() / f"Demo_Testchar_{STAMP}.rpp").read_text(encoding="utf-8")
+        return (self.run_folder() / f"Testchar_{STAMP}.rpp").read_text(encoding="utf-8")
 
     def test_other_api_error_is_failed_without_retry(self) -> None:
         self.client.fail_on_text(GREETING_03_TEXT, ElevenLabsError("unknown voice", 404))
@@ -253,7 +253,7 @@ class StopTest(PipelineCase):
         self.assertEqual(report.failed, ())
         self.assertEqual(self.client.synthesized_texts, TESTCHAR_TEXTS[:2])
         self.assertEqual(self.kinds(), [ProgressKind.GENERATED, ProgressKind.STOPPED, ProgressKind.PROJECT_WRITTEN])
-        project = (self.run_folder() / f"Demo_Testchar_{STAMP}.rpp").read_text(encoding="utf-8")
+        project = (self.run_folder() / f"Testchar_{STAMP}.rpp").read_text(encoding="utf-8")
         self.assertIn(TESTCHAR_FILES[0], project)
         self.assertNotIn(TESTCHAR_FILES[1], project)
         self.assertFalse(self.run_folder("Otherchar").exists())

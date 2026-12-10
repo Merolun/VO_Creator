@@ -93,21 +93,21 @@ class FindExistingNamesTest(unittest.TestCase):
         self.assertEqual(find_existing_names(self.originals / "absent", self.output), frozenset())
 
     def test_previous_generation_audio_folders_are_counted(self) -> None:
-        previous = run_paths(self.output.parent, "Demo", "Testchar", datetime(2026, 3, 7, 9, 5))
+        previous = run_paths(self.output.parent, "Testchar", datetime(2026, 3, 7, 9, 5))
         _touch(previous.audio_folder / "Vo_Ally_Testchar_Hit_02.wav")
         self.assertEqual(find_existing_names(None, self.output), frozenset({"vo_ally_testchar_hit_02"}))
 
     def test_audio_folder_name_ignores_case(self) -> None:
-        _touch(self.output / "Demo_Testchar_2026-03-07_0905" / "audio" / "Vo_Ally_Testchar_Hit_03.mp3")
+        _touch(self.output / "Testchar_2026-03-07_0905" / "audio" / "Vo_Ally_Testchar_Hit_03.mp3")
         self.assertEqual(find_existing_names(None, self.output), frozenset({"vo_ally_testchar_hit_03"}))
 
     def test_project_file_outside_audio_folder_is_not_a_name(self) -> None:
-        _touch(self.output / "Demo_Testchar_2026-03-07_0905" / "Demo_Testchar_2026-03-07_0905.rpp")
+        _touch(self.output / "Testchar_2026-03-07_0905" / "Testchar_2026-03-07_0905.rpp")
         self.assertEqual(find_existing_names(None, self.output), frozenset())
 
     def test_originals_and_generations_are_merged(self) -> None:
         _touch(self.originals / "Vo_Ally_Testchar_Hit_01.wav")
-        _touch(self.output / "Demo_Testchar_2026-03-07_0905" / "Audio" / "Vo_Ally_Testchar_Hit_02.wav")
+        _touch(self.output / "Testchar_2026-03-07_0905" / "Audio" / "Vo_Ally_Testchar_Hit_02.wav")
         self.assertEqual(
             find_existing_names(self.originals, self.output),
             frozenset({"vo_ally_testchar_hit_01", "vo_ally_testchar_hit_02"}),

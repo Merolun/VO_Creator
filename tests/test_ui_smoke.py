@@ -4,6 +4,7 @@ import tkinter as tk
 import unittest
 from pathlib import Path
 
+from vo_creator.errors import AuthenticationError
 from vo_creator.fake_elevenlabs import FakeElevenLabs
 from vo_creator.ui import FAKE_CLIENT_ENV_VAR, App, BackgroundRunner, make_clients
 
@@ -68,6 +69,10 @@ class ClientFactoryTest(unittest.TestCase):
         synthesizer, designer = make_clients("", {FAKE_CLIENT_ENV_VAR: "1"})
         self.assertIsInstance(synthesizer, FakeElevenLabs)
         self.assertIs(synthesizer, designer)
+
+    def test_api_key_with_line_breaks_is_rejected(self) -> None:
+        with self.assertRaises(AuthenticationError):
+            make_clients('File "x.py", line 1\nRuntimeError', {})
 
 
 if __name__ == "__main__":

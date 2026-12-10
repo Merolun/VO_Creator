@@ -108,7 +108,6 @@ class FormValues:
     assets_root: str
     template_path: str
     output_root: str
-    project_prefix: str
     prompt: PromptSettings
     force_regeneration: bool = False
 
@@ -126,7 +125,6 @@ def to_config(form: FormValues, previous: AppConfig, voices: dict) -> AppConfig:
         assets_root=_path_or_none(form.assets_root),
         template_path=_path_or_none(form.template_path),
         output_root=_path_or_none(form.output_root),
-        project_prefix=form.project_prefix.strip(),
         prompt=form.prompt,
         voices=dict(voices),
     )
@@ -174,8 +172,6 @@ def validate_form(form: FormValues, characters: CharacterList, voices: dict) -> 
         problems.append("Choisissez un gabarit .rpp existant.")
     if not form.output_root.strip():
         problems.append("Choisissez un dossier de sortie.")
-    if not form.project_prefix.strip():
-        problems.append("Saisissez un préfixe de projet.")
     if form.prompt.intensity_scale not in INTENSITY_SCALES:
         problems.append("Échelle d'intensité invalide.")
     problems += _character_problems(characters, voices)
@@ -227,7 +223,6 @@ def build_execution_request(form: FormValues, voices: dict, characters: Iterable
         voices={name: voices[name].voice_id for name in characters},
         template_path=Path(form.template_path.strip()),
         output_root=Path(form.output_root.strip()),
-        project_prefix=form.project_prefix.strip(),
     )
 
 

@@ -35,7 +35,7 @@ def make_list() -> CharacterList:
 def make_form(**changes: object) -> FormValues:
     values = dict(
         spreadsheet_path=str(TEMPLATE_PATH), sheet_name="S", assets_root="", template_path=str(TEMPLATE_PATH),
-        output_root="out", project_prefix="Demo", prompt=SETTINGS,
+        output_root="out", prompt=SETTINGS,
     )
     return FormValues(**{**values, **changes})
 
@@ -109,8 +109,8 @@ class ValidationTest(unittest.TestCase):
         characters = make_list()
         for name in ("Anna", "Bob", "Cleo"):
             characters.set_checked(name, False)
-        form = make_form(spreadsheet_path="nope.xlsx", sheet_name="", template_path="", output_root=" ", project_prefix="")
-        self.assertEqual(len(validate_form(form, characters, {})), 6)
+        form = make_form(spreadsheet_path="nope.xlsx", sheet_name="", template_path="", output_root=" ")
+        self.assertEqual(len(validate_form(form, characters, {})), 5)
 
 
 class RequestsTest(unittest.TestCase):
@@ -125,9 +125,8 @@ class RequestsTest(unittest.TestCase):
         self.assertTrue(request.force_regeneration)
 
     def test_execution_request(self) -> None:
-        request = build_execution_request(make_form(project_prefix=" Demo "), {"Anna": VoiceAssignment("v1")}, ["Anna"])
+        request = build_execution_request(make_form(), {"Anna": VoiceAssignment("v1")}, ["Anna"])
         self.assertEqual(dict(request.voices), {"Anna": "v1"})
-        self.assertEqual(request.project_prefix, "Demo")
         self.assertEqual(request.template_path, TEMPLATE_PATH)
 
     def test_to_config_keeps_voices_and_never_the_key(self) -> None:
