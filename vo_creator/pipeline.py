@@ -322,6 +322,9 @@ class _Run:
             result = self._synthesize(planned, voice)
             wav = pcm_to_wav(result.pcm, result.sample_rate)
             duration = pcm_duration_seconds(result.pcm, result.sample_rate)
+            if duration <= 0:
+                # An empty clip cannot be placed as a REAPER item.
+                raise AudioFormatError("ElevenLabs returned empty audio")
         except (AuthenticationError, QuotaExceededError):
             raise
         except (ElevenLabsError, AudioFormatError) as error:

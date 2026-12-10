@@ -237,6 +237,13 @@ class RetryTest(PipelineCase):
         self.assertEqual(len(report.generated), 6)
 
 
+    def test_empty_audio_is_failed_and_no_project_is_written(self) -> None:
+        self.client = FakeElevenLabs(duration_seconds=0)
+        report = self.run_plan()
+        self.assertEqual(len(report.failed), 7)
+        self.assertEqual((report.generated, report.projects), ((), ()))
+
+
 class StopTest(PipelineCase):
     def test_authentication_error_stops_the_batch_and_still_writes_projects(self) -> None:
         self.client.fail_on_text(GREETING_03_TEXT, AuthenticationError("bad key", 401))
