@@ -14,6 +14,7 @@ from vo_creator.config import AppConfig
 from vo_creator.models import INTENSITY_SCALES, OnomatopoeiaRule, PromptSettings, VoEntry
 from vo_creator.pipeline import (
     ExecutionRequest,
+    Plan,
     PlanRequest,
     ProgressEvent,
     ProgressKind,
@@ -25,6 +26,10 @@ FolderFinder = Callable[[Path, str], tuple[Path, ...]]
 _RULE_SEPARATOR = "="
 _LIST_SEPARATOR = "|"
 _DEFAULT_MARK = "*"
+STATUS_READY = "✅ Prêt"
+STATUS_EXCLUDED = "— Exclu"
+STATUS_NO_VOICE = "⚠ Voix manquante"
+STATUS_PICK_FOLDER = "⚠ Dossier à choisir"
 
 
 @dataclass
@@ -187,13 +192,54 @@ def _character_problems(characters: CharacterList, voices: dict) -> list[str]:
     if not checked:
         return ["Cochez au moins un personnage."]
     problems = []
-    no_voice = [r.name for r in checked if not voices.get(r.name) or not voices[r.name].voice_id]
+    no_voice = [r.name for r in checked if not _has_voice(r.name, voices)]
     if no_voice:
         problems.append(f"Aucune voix pour : {', '.join(no_voice)}.")
-    ambiguous = [r.name for r in checked if len(r.candidates) > 1 and r.folder is None]
+    ambiguous = [r.name for r in checked if _needs_folder_choice(r)]
     if ambiguous:
         problems.append(f"Plusieurs dossiers possibles, choisissez-en un pour : {', '.join(ambiguous)}.")
     return problems
+
+
+def _has_voice(name: str, voices: dict) -> bool:
+    return bool(voices.get(name) and voices[name].voice_id)
+
+
+def _needs_folder_choice(row: CharacterRow) -> bool:
+    return len(row.candidates) > 1 and row.folder is None
+
+
+def row_status(row: CharacterRow, voices: dict) -> str:
+    """Return the French readiness status of a character, as shown in the character list.
+
+    Unchecked characters are "excluded"; a checked one is ready only with a voice and,
+    when several Originals folders match, a chosen folder.
+    """
+    if not row.checked:
+        return STATUS_EXCLUDED
+    if not _has_voice(row.name, voices):
+        return STATUS_NO_VOICE
+    if _needs_folder_choice(row):
+        return STATUS_PICK_FOLDER
+    return STATUS_READY
+
+
+@dataclass(frozen=True)
+class PreviewRow:
+    """One file of the pre-generation preview: its name, the exact text sent, and whether it is a placeholder sound."""
+
+    file_name: str
+    text: str
+    needs_review: bool
+
+
+def preview_rows(plan: Plan) -> tuple[PreviewRow, ...]:
+    """Return one preview row per file to generate, in plan order."""
+    return tuple(
+        PreviewRow(f.entry.file_name, f.prompt.text, f.prompt.needs_review)
+        for character in plan.characters
+        for f in character.to_generate
+    )
 
 
 def folder_warnings(characters: CharacterList) -> list[str]:
@@ -279,8 +325,8 @@ def format_progress(event: ProgressEvent) -> str:
 
 
 def format_plan_summary(file_count: int, character_count: int) -> str:
-    """Return the confirmation question shown before spending credits."""
-    return f"{file_count} fichier(s) à générer, {character_count} caractère(s) à envoyer à ElevenLabs.\n\nConfirmer ?"
+    """Return the summary shown above the preview, before spending credits."""
+    return f"{file_count} fichier(s) à générer, {character_count} caractère(s) à envoyer à ElevenLabs."
 
 
 def format_report(report: RunReport) -> str:

@@ -4,8 +4,8 @@ from pathlib import Path
 from tests.fixture_files import TEMPLATE_PATH
 from vo_creator import errors
 from vo_creator.config import DEFAULT_ONOMATOPOEIA, VoiceAssignment, AppConfig
-from vo_creator.models import PromptSettings, VoEntry
-from vo_creator.pipeline import FailedFile, ProgressEvent, ProgressKind, RunReport
+from vo_creator.models import PromptResult, PromptSettings, VoEntry
+from vo_creator.pipeline import CharacterPlan, FailedFile, Plan, PlannedFile, ProgressEvent, ProgressKind, RunReport
 from vo_creator.ui_state import (
     CharacterList,
     FormValues,
@@ -17,6 +17,8 @@ from vo_creator.ui_state import (
     format_progress,
     format_report,
     parse_onomatopoeia,
+    preview_rows,
+    row_status,
     to_config,
     validate_form,
 )
@@ -183,6 +185,35 @@ class MessagesTest(unittest.TestCase):
         text = format_report(report)
         for expected in ("Générés : 1", "Sautés (déjà présents) : 2", "  - d : boom", "À vérifier (onomatopées) : 1", "Projet : p.rpp", "Lot arrêté : quota"):
             self.assertIn(expected, text)
+
+
+
+class StatusTest(unittest.TestCase):
+    def test_status_of_each_situation(self) -> None:
+        characters = make_list()
+        characters.detect_folders(Path("x"), lambda _r, name: (Path("a"), Path("b")) if name == "Cleo" else ())
+        characters.set_checked("Bob", False)
+        voices = {"Cleo": VoiceAssignment("v3")}
+        statuses = {row.name: row_status(row, voices) for row in characters.rows}
+        self.assertEqual(statuses, {"Anna": "⚠ Voix manquante", "Bob": "— Exclu", "Cleo": "⚠ Dossier à choisir"})
+
+    def test_ready_once_voice_and_folder_are_set(self) -> None:
+        characters = make_list()
+        characters.detect_folders(Path("x"), lambda _r, name: (Path("a"), Path("b")) if name == "Cleo" else ())
+        characters.set_folder("Cleo", Path("a"))
+        row = next(r for r in characters.rows if r.name == "Cleo")
+        self.assertEqual(row_status(row, {"Cleo": VoiceAssignment("v3")}), "✅ Prêt")
+
+
+class PreviewTest(unittest.TestCase):
+    def test_one_row_per_file_with_text_and_review_flag(self) -> None:
+        files = (
+            PlannedFile(entry("Vo_A_Anna_Hit_01", "Anna"), PromptResult("[hurt] Ugh!", True)),
+            PlannedFile(entry("Vo_A_Anna_Hello_01", "Anna"), PromptResult("[warm] Hello.", False)),
+        )
+        plan = Plan((CharacterPlan("Anna", None, files, ()),))
+        rows = [(r.file_name, r.text, r.needs_review) for r in preview_rows(plan)]
+        self.assertEqual(rows, [("Vo_A_Anna_Hit_01", "[hurt] Ugh!", True), ("Vo_A_Anna_Hello_01", "[warm] Hello.", False)])
 
 
 if __name__ == "__main__":

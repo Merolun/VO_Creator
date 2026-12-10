@@ -31,7 +31,14 @@ Each module is one file with a documented public contract; error types live in `
 - `reaper.py`: `build_project` (template + items -> .rpp text).
 - `pipeline.py`: `plan_run` (no network), `execute_run` (client, clock, progress callback injected).
 - `config.py`: `AppConfig`, `load_config`, `save_config`, `default_config_path` (`%APPDATA%\VO_Creator\config.json`; never the API key).
-- `ui.py`: tkinter `main`.
+- `ui.py`: tkinter `main` (main window, voice dialog, preview-before-generation dialog, end-of-run report).
+- `ui_state.py`: non-graphical UI logic (character list, form validation, row status, preview rows, French messages); unit-tested.
+
+## User documentation
+
+- `README.md` (overview, quick start) and `docs/HOW_TO.md` (step-by-step guide, French), screenshots in `docs/images/`.
+- Screenshots show synthetic demo data only (`Testchar`, `Otherchar`, drive `V:`): never real project names or personal paths.
+- Any UI change must be reflected in `docs/HOW_TO.md` (and its screenshots when the window changes).
 
 Test fixtures: `tests/fixture_files.py` (`build_test_workbook`, `TEMPLATE_PATH` -> `tests/fixtures/template.rpp`). Synthetic data only; `Source Exemple/` is confidential and never committed.
 

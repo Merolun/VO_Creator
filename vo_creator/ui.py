@@ -35,6 +35,8 @@ from vo_creator.ui_state import (
     format_progress,
     format_report,
     parse_onomatopoeia,
+    preview_rows,
+    row_status,
     to_config,
     validate_form,
 )
@@ -44,6 +46,9 @@ POLL_INTERVAL_MS = 100
 WINDOW_TITLE = "VO Creator"
 CHECKED_MARK = "☑"
 UNCHECKED_MARK = "☐"
+REVIEW_TAG = "review"
+NO_ASSETS_ROOT_WARNING = "Racine des assets non renseignée : les fichiers existants ne pourront pas être détectés."
+REVIEW_BACKGROUND = "#fff3c4"
 Clients = tuple[SpeechSynthesizer, VoiceDesigner]
 ClientFactory = Callable[[str], Clients]
 
@@ -238,7 +243,8 @@ class App:
         ttk.Label(box, text="Onglet").grid(row=4, column=0, sticky="w")
         self._sheet_box = ttk.Combobox(box, textvariable=self._vars["sheet"], width=40)
         self._sheet_box.grid(row=4, column=1, sticky="w", padx=4)
-        ttk.Button(box, text="Charger l'onglet", command=self._load_sheet).grid(row=4, column=2)
+        self._sheet_box.bind("<<ComboboxSelected>>", lambda _event: self._load_sheet())
+        ttk.Button(box, text="Recharger", command=self._load_sheet).grid(row=4, column=2)
         ttk.Label(box, text="Échelle d'intensité").grid(row=6, column=0, sticky="w")
         scales = ttk.Frame(box)
         scales.grid(row=6, column=1, sticky="w")
@@ -253,13 +259,14 @@ class App:
     def _build_characters(self, parent: ttk.Frame) -> None:
         box = ttk.LabelFrame(parent, text="Personnages", padding=6)
         box.pack(fill="both", expand=True, pady=4)
-        columns = ("check", "name", "files", "folder", "voice")
+        columns = ("check", "name", "files", "status", "folder", "voice")
         self._tree = ttk.Treeview(box, columns=columns, show="headings", height=6, selectmode="extended")
-        for column, title, width in zip(columns, ("", "Personnage", "Fichiers", "Dossier", "Voix"), (30, 180, 70, 300, 200)):
+        for column, title, width in zip(columns, ("", "Personnage", "Fichiers", "Statut", "Dossier", "Voix"), (30, 150, 60, 150, 280, 180)):
             self._tree.heading(column, text=title)
             self._tree.column(column, width=width)
         self._tree.pack(side="left", fill="both", expand=True)
         self._tree.bind("<Button-1>", self._on_tree_click)
+        self._tree.bind("<Double-1>", self._on_tree_double_click)
         buttons = ttk.Frame(box)
         buttons.pack(side="left", fill="y", padx=4)
         for text, command in (("Renommer / fusionner", self._rename), ("Dossier...", self._choose_folder), ("Voix...", self._edit_voice)):
@@ -325,6 +332,8 @@ class App:
         self._vars[key].set(chosen)
         if key == "spreadsheet":
             self._list_sheets(Path(chosen))
+        elif key == "assets" and self.characters.entries:
+            self._load_sheet()  # re-detect the character folders under the new root
 
     def _list_sheets(self, path: Path) -> None:
         try:
@@ -334,6 +343,8 @@ class App:
             return
         self._sheet_box.configure(values=sheets)
         self._vars["sheet"].set(sheets[0] if sheets else "")
+        if sheets:
+            self._load_sheet()
 
     # --- characters ---
 
@@ -347,7 +358,8 @@ class App:
         root_text = self._vars["assets"].get().strip()
         self.characters.detect_folders(Path(root_text) if root_text else None, existing.find_character_folders)
         self._refresh_tree()
-        for warning in folder_warnings(self.characters):
+        warnings = folder_warnings(self.characters) if root_text else [NO_ASSETS_ROOT_WARNING]
+        for warning in warnings:
             self._write_log(warning)
         self._save()
 
@@ -357,7 +369,9 @@ class App:
             voice = self.voices.get(row.name)
             folder = str(row.folder) if row.folder else ("(à choisir)" if len(row.candidates) > 1 else "(aucun)")
             mark = CHECKED_MARK if row.checked else UNCHECKED_MARK
-            self._tree.insert("", "end", iid=row.name, values=(mark, row.name, row.file_count, folder, voice.voice_id if voice else ""))
+            status = row_status(row, self.voices)
+            values = (mark, row.name, row.file_count, status, folder, voice.voice_id if voice else "")
+            self._tree.insert("", "end", iid=row.name, values=values)
 
     def _on_tree_click(self, event: tk.Event) -> None:
         if self._tree.identify_column(event.x) != "#1" or not (name := self._tree.identify_row(event.y)):
@@ -365,6 +379,13 @@ class App:
         row = next(r for r in self.characters.rows if r.name == name)
         self.characters.set_checked(name, not row.checked)
         self._refresh_tree()
+
+    def _on_tree_double_click(self, event: tk.Event) -> None:
+        name = self._tree.identify_row(event.y)
+        if not name or self._tree.identify_column(event.x) == "#1":
+            return
+        self._tree.selection_set(name)
+        self._edit_voice()
 
     def _selected(self) -> tuple[str, ...]:
         return tuple(self._tree.selection())
@@ -415,7 +436,7 @@ class App:
         self._save()
         if plan.total_files == 0:
             messagebox.showinfo(WINDOW_TITLE, "Rien à générer : tous les fichiers existent déjà.")
-        elif messagebox.askyesno(WINDOW_TITLE, format_plan_summary(plan.total_files, plan.total_characters)):
+        elif _ask_confirm_plan(self.root, plan):
             self._execute(plan, form)
 
     def _execute(self, plan: pipeline.Plan, form: FormValues) -> None:
@@ -442,11 +463,57 @@ class App:
         self._busy = False
         self._run_button.configure(state="normal")
         self._write_log(format_report(report))
-        messagebox.showinfo(WINDOW_TITLE, format_report(report))
+        _show_report(self.root, report)
 
     def _close(self) -> None:
         self._save()
         self.root.destroy()
+
+
+def _ask_confirm_plan(parent: tk.Misc, plan: pipeline.Plan) -> bool:
+    """Modal preview of every text sent to ElevenLabs; True when the user clicks "Générer"."""
+    dialog = tk.Toplevel(parent)
+    dialog.title(f"{WINDOW_TITLE} : aperçu avant génération")
+    ttk.Label(dialog, text=format_plan_summary(plan.total_files, plan.total_characters)).pack(padx=8, pady=6)
+    _preview_tree(dialog, plan).pack(fill="both", expand=True, padx=8)
+    ttk.Label(dialog, text="Surligné : onomatopée choisie automatiquement (ligne sans texte), à vérifier.").pack(pady=2)
+    confirmed: list[bool] = []
+    buttons = ttk.Frame(dialog)
+    buttons.pack(pady=6)
+    ttk.Button(buttons, text="Générer", command=lambda: (confirmed.append(True), dialog.destroy())).pack(side="left", padx=4)
+    ttk.Button(buttons, text="Annuler", command=dialog.destroy).pack(side="left", padx=4)
+    dialog.transient(parent)
+    dialog.grab_set()
+    parent.wait_window(dialog)
+    return bool(confirmed)
+
+
+def _preview_tree(parent: tk.Misc, plan: pipeline.Plan) -> ttk.Treeview:
+    tree = ttk.Treeview(parent, columns=("file", "text"), show="headings", height=15)
+    for column, title, width in (("file", "Fichier", 340), ("text", "Texte envoyé", 440)):
+        tree.heading(column, text=title)
+        tree.column(column, width=width)
+    tree.tag_configure(REVIEW_TAG, background=REVIEW_BACKGROUND)
+    for row in preview_rows(plan):
+        tree.insert("", "end", values=(row.file_name, row.text), tags=(REVIEW_TAG,) if row.needs_review else ())
+    return tree
+
+
+def _show_report(parent: tk.Misc, report: pipeline.RunReport) -> None:
+    """End-of-run report with buttons opening each REAPER project and its folder."""
+    dialog = tk.Toplevel(parent)
+    dialog.title(f"{WINDOW_TITLE} : rapport")
+    text = tk.Text(dialog, width=90, height=12)
+    text.insert("1.0", format_report(report))
+    text.configure(state="disabled")
+    text.pack(fill="both", expand=True, padx=8, pady=6)
+    for project in report.projects:
+        row = ttk.Frame(dialog)
+        row.pack(fill="x", padx=8, pady=2)
+        ttk.Label(row, text=project.name).pack(side="left")
+        ttk.Button(row, text="Ouvrir le dossier", command=lambda p=project: os.startfile(p.parent)).pack(side="right")
+        ttk.Button(row, text="Ouvrir dans REAPER", command=lambda p=project: os.startfile(p)).pack(side="right", padx=4)
+    ttk.Button(dialog, text="Fermer", command=dialog.destroy).pack(pady=6)
 
 
 def _ask_text(parent: tk.Misc, title: str, prompt: str, initial: str) -> str:
