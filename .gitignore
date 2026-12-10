@@ -1,0 +1,8 @@
+# Client project data: never commit
+Source Exemple/
+# Local settings and secrets
+config.json
+.env
+.claude/settings.local.json
+__pycache__/
+*.pyc
