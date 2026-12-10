@@ -7,6 +7,34 @@ Desktop tool (Windows, Python + tkinter) that turns a VO spreadsheet (.xlsx) int
 - Code identifiers and comments: English.
 - User interface text: French.
 
+## Commands
+
+- Install: `pip install -r requirements.txt` (only dependency: `openpyxl`).
+- Tests: `python -m unittest` (from the repo root; `python -W error -m unittest` to fail on warnings).
+- Run: `python -m vo_creator`.
+
+## Module map (`vo_creator/`)
+
+Each module is one file with a documented public contract; error types live in `errors.py`.
+
+- `errors.py`: typed error hierarchy (base `VoCreatorError`).
+- `models.py`: shared types `VoEntry`, `SheetContents`, `OnomatopoeiaRule`, `PromptSettings`, `PromptResult`.
+- `spreadsheet.py`: `list_sheets`, `read_sheet` (.xlsx -> entries + characters).
+- `prompt.py`: `build_prompt` (entry + settings -> text sent to eleven_v3).
+- `existing.py`: `find_character_folders`, `find_existing_names`.
+- `layout.py`: output folder layout of a run (`run_paths`, `character_output_folder`).
+- `audio.py`: `pcm_to_wav`, `pcm_duration_seconds` (16-bit mono PCM).
+- `http_transport.py`: `HttpTransport` protocol + `UrllibTransport`.
+- `elevenlabs.py`: protocols `SpeechSynthesizer`, `VoiceDesigner`; `OutputFormat`, `SynthesisResult`, `VoicePreview`; `raise_for_status`.
+- `elevenlabs_tts.py`, `elevenlabs_voice_design.py`: real HTTP clients.
+- `fake_elevenlabs.py`: `FakeElevenLabs`, deterministic test double of both protocols.
+- `reaper.py`: `build_project` (template + items -> .rpp text).
+- `pipeline.py`: `plan_run` (no network), `execute_run` (client, clock, progress callback injected).
+- `config.py`: `AppConfig`, `load_config`, `save_config`, `default_config_path` (`%APPDATA%\VO_Creator\config.json`; never the API key).
+- `ui.py`: tkinter `main`.
+
+Test fixtures: `tests/fixture_files.py` (`build_test_workbook`, `TEMPLATE_PATH` -> `tests/fixtures/template.rpp`). Synthetic data only; `Source Exemple/` is confidential and never committed.
+
 ## Agent skills
 
 ### Issue tracker
