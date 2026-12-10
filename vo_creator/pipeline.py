@@ -7,17 +7,38 @@ Typical use by the UI:
 """
 
 import enum
+import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
-from vo_creator.elevenlabs import SpeechSynthesizer
+from vo_creator.audio import pcm_duration_seconds, pcm_to_wav
+from vo_creator.elevenlabs import FALLBACK_FORMAT, PREFERRED_FORMAT, SpeechSynthesizer, SynthesisResult
+from vo_creator.errors import (
+    AudioFormatError,
+    AuthenticationError,
+    ElevenLabsError,
+    MissingVoiceError,
+    OutputFormatNotAllowedError,
+    QuotaExceededError,
+    RetryableNetworkError,
+    TemplateError,
+)
+from vo_creator.existing import find_existing_names
+from vo_creator.layout import AUDIO_FOLDER_NAME, RunPaths, character_output_folder, run_paths
 from vo_creator.models import PromptResult, PromptSettings, VoEntry
+from vo_creator.prompt import build_prompt
+from vo_creator.reaper import ReaperItem, build_project
 
 NETWORK_RETRY_COUNT = 3
 """Retries after a first failed attempt on `RetryableNetworkError` (4 attempts in all)."""
+
+RETRY_DELAY_SECONDS = 2.0
+"""Pause before the first retry; it grows linearly with the retry number."""
+
+_TEMP_SUFFIX = ".tmp"
 
 
 @dataclass(frozen=True)
@@ -171,7 +192,22 @@ def plan_run(entries: Sequence[VoEntry], request: PlanRequest) -> Plan:
         ValueError: A selected character has no entry.
         InvalidIntensityError: An entry has an out-of-scale intensity.
     """
-    raise NotImplementedError
+    return Plan(tuple(_plan_character(name, entries, request) for name in request.characters))
+
+
+def _plan_character(name: str, entries: Sequence[VoEntry], request: PlanRequest) -> CharacterPlan:
+    own = [entry for entry in entries if entry.character == name]
+    if not own:
+        raise ValueError(f"No entry for character {name!r}")
+    folder = request.character_folders.get(name)
+    existing: frozenset[str] = frozenset()
+    if not request.force_regeneration:
+        existing = find_existing_names(folder, character_output_folder(request.output_root, name))
+    skipped = tuple(e for e in own if e.file_name.lower() in existing)
+    todo = tuple(
+        PlannedFile(e, build_prompt(e, request.prompt_settings)) for e in own if e.file_name.lower() not in existing
+    )
+    return CharacterPlan(name, folder, todo, skipped)
 
 
 def execute_run(
@@ -202,4 +238,141 @@ def execute_run(
         TemplateError: The template cannot be read (raised before any call).
         OSError: The output folder cannot be written.
     """
-    raise NotImplementedError
+    missing = tuple(c.character for c in plan.characters if c.to_generate and not request.voices.get(c.character))
+    if missing:
+        raise MissingVoiceError(missing)
+    template = _read_template(request.template_path)
+    return _Run(plan, request, synthesizer, on_progress, sleep, template, clock()).execute()
+
+
+def _read_template(path: Path) -> str:
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise TemplateError(f"Cannot read the template {path}: {error}") from error
+    build_project(text, [], None)  # validates the template before any network call
+    return text
+
+
+class _Run:
+    """State of one `execute_run` call."""
+
+    def __init__(
+        self,
+        plan: Plan,
+        request: ExecutionRequest,
+        synthesizer: SpeechSynthesizer,
+        on_progress: Callable[[ProgressEvent], None],
+        sleep: Callable[[float], None],
+        template: str,
+        started_at: datetime,
+    ) -> None:
+        self.plan = plan
+        self.request = request
+        self.synthesizer = synthesizer
+        self.on_progress = on_progress
+        self.sleep = sleep
+        self.template = template
+        self.started_at = started_at
+        self.format = PREFERRED_FORMAT
+        self.used_fallback = False
+        self.stopped_reason: str | None = None
+        self.done = 0
+        self.generated: list[str] = []
+        self.needs_review: list[str] = []
+        self.failed: list[FailedFile] = []
+        self.projects: list[Path] = []
+
+    def execute(self) -> RunReport:
+        for character in self.plan.characters:
+            self._run_character(character)
+            if self.stopped_reason is not None:
+                break
+        skipped = tuple(e.file_name for c in self.plan.characters for e in c.skipped_existing)
+        return RunReport(
+            tuple(self.generated), skipped, tuple(self.failed), tuple(self.needs_review),
+            tuple(self.projects), self.used_fallback, self.stopped_reason,
+        )
+
+    def _emit(self, kind: ProgressKind, subject: str, detail: str = "") -> None:
+        self.on_progress(ProgressEvent(kind, self.done, self.plan.total_files, subject, detail))
+
+    def _run_character(self, character: CharacterPlan) -> None:
+        if not character.to_generate:
+            return
+        name = character.character
+        paths = run_paths(self.request.output_root, self.request.project_prefix, name, self.started_at)
+        paths.audio_folder.mkdir(parents=True, exist_ok=True)
+        items = []
+        for planned in character.to_generate:
+            try:
+                item = self._generate_file(planned, self.request.voices[name], paths)
+            except (AuthenticationError, QuotaExceededError) as error:
+                self.stopped_reason = str(error)
+                self._emit(ProgressKind.STOPPED, "", str(error))
+                break
+            if item is not None:
+                items.append(item)
+        if items:
+            self._write_project(character, paths, items)
+
+    def _generate_file(self, planned: PlannedFile, voice: str, paths: RunPaths) -> ReaperItem | None:
+        name = planned.entry.file_name
+        try:
+            result = self._synthesize(planned, voice)
+            wav = pcm_to_wav(result.pcm, result.sample_rate)
+            duration = pcm_duration_seconds(result.pcm, result.sample_rate)
+        except (AuthenticationError, QuotaExceededError):
+            raise
+        except (ElevenLabsError, AudioFormatError) as error:
+            self.done += 1
+            self.failed.append(FailedFile(name, str(error)))
+            self._emit(ProgressKind.FAILED, name, str(error))
+            return None
+        _write_atomically(paths.audio_folder / f"{name}.wav", wav)
+        self.done += 1
+        self.generated.append(name)
+        if planned.prompt.needs_review:
+            self.needs_review.append(name)
+        self._emit(ProgressKind.GENERATED, name)
+        wav_path = PureWindowsPath(AUDIO_FOLDER_NAME) / f"{name}.wav"
+        return ReaperItem(name, planned.entry.track_prefix, planned.entry.group, wav_path, duration)
+
+    def _synthesize(self, planned: PlannedFile, voice: str) -> SynthesisResult:
+        retries = 0
+        while True:
+            try:
+                return self.synthesizer.synthesize(planned.prompt.text, voice, self.format)
+            except OutputFormatNotAllowedError as error:
+                if self.format is FALLBACK_FORMAT:
+                    raise
+                self._switch_to_fallback(str(error))
+            except RetryableNetworkError as error:
+                if retries >= NETWORK_RETRY_COUNT:
+                    raise
+                retries += 1
+                self._emit(ProgressKind.RETRYING, planned.entry.file_name, str(error))
+                self.sleep(RETRY_DELAY_SECONDS * retries)
+
+    def _switch_to_fallback(self, detail: str) -> None:
+        self.format = FALLBACK_FORMAT
+        self.used_fallback = True
+        self._emit(ProgressKind.FORMAT_FALLBACK, "", detail)
+
+    def _write_project(self, character: CharacterPlan, paths: RunPaths, items: list[ReaperItem]) -> None:
+        folder = None if character.character_folder is None else PureWindowsPath(character.character_folder)
+        text = build_project(self.template, items, folder)
+        paths.project_file.write_bytes(text.encode("utf-8"))  # bytes: keep the template's line endings
+        self.projects.append(paths.project_file)
+        self._emit(ProgressKind.PROJECT_WRITTEN, str(paths.project_file))
+
+
+def _write_atomically(target: Path, data: bytes) -> None:
+    """Write `data` to a temporary sibling then rename it, so `target` is never truncated."""
+    temporary = target.with_name(target.name + _TEMP_SUFFIX)
+    try:
+        temporary.write_bytes(data)
+        os.replace(temporary, target)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
