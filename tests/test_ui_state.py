@@ -4,6 +4,7 @@ from pathlib import Path
 from tests.fixture_files import TEMPLATE_PATH
 from vo_creator import errors
 from vo_creator.config import DEFAULT_ONOMATOPOEIA, VoiceAssignment, AppConfig
+from vo_creator.elevenlabs import Credits
 from vo_creator.models import PromptResult, PromptSettings, VoEntry
 from vo_creator.pipeline import CharacterPlan, FailedFile, Plan, PlannedFile, ProgressEvent, ProgressKind, RunReport
 from vo_creator.ui_state import (
@@ -13,6 +14,7 @@ from vo_creator.ui_state import (
     build_plan_request,
     describe_error,
     folder_warnings,
+    format_credits,
     format_onomatopoeia,
     format_progress,
     format_report,
@@ -186,6 +188,15 @@ class MessagesTest(unittest.TestCase):
         for expected in ("Générés : 1", "Sautés (déjà présents) : 2", "  - d : boom", "À vérifier (onomatopées) : 1", "Projet : p.rpp", "Lot arrêté : quota"):
             self.assertIn(expected, text)
 
+
+
+class CreditsAndCancelTest(unittest.TestCase):
+    def test_credits_text(self) -> None:
+        self.assertEqual(format_credits(Credits(1500, 10000)), "✅ Clé valide : 8 500 caractères restants sur 10 000")
+
+    def test_report_mentions_cancellation(self) -> None:
+        report = RunReport(("a",), (), (), (), (), False, None, True)
+        self.assertIn("annulée par l'utilisateur", format_report(report))
 
 
 class StatusTest(unittest.TestCase):

@@ -65,6 +65,24 @@ class SynthesisResult:
 
 
 @dataclass(frozen=True)
+class Credits:
+    """Character credits of the current billing period.
+
+    Attributes:
+        used: Characters already used (`character_count`).
+        limit: Characters allowed in the period (`character_limit`).
+    """
+
+    used: int
+    limit: int
+
+    @property
+    def remaining(self) -> int:
+        """Characters still available, never negative."""
+        return max(self.limit - self.used, 0)
+
+
+@dataclass(frozen=True)
 class VoicePreview:
     """One Voice Design proposal.
 
@@ -113,6 +131,18 @@ class VoiceDesigner(Protocol):
         Raises:
             ValueError: An argument is empty.
             ElevenLabsError: Same subclasses as `SpeechSynthesizer.synthesize`.
+        """
+        ...
+
+
+class AccountChecker(Protocol):
+    """Account information, used by the UI to test the API key."""
+
+    def credits(self) -> Credits:
+        """Return the character credits of the current period.
+
+        Raises:
+            ElevenLabsError: Same subclasses as `SpeechSynthesizer.synthesize` (an invalid key gives `AuthenticationError`).
         """
         ...
 

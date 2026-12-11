@@ -127,6 +127,7 @@ class ProgressKind(enum.Enum):
     FORMAT_FALLBACK = "format_fallback"
     PROJECT_WRITTEN = "project_written"
     STOPPED = "stopped"
+    CANCELLED = "cancelled"
 
 
 @dataclass(frozen=True)
@@ -168,6 +169,7 @@ class RunReport:
         projects: .rpp files written (one per character with at least one generated file).
         used_fallback_format: True when pcm_48000 was refused and pcm_24000 used.
         stopped_reason: Message of the authentication/quota error that stopped the batch, or None.
+        cancelled: True when the user cancelled the run (`should_stop` returned True).
     """
 
     generated: tuple[str, ...]
@@ -177,6 +179,7 @@ class RunReport:
     projects: tuple[Path, ...]
     used_fallback_format: bool
     stopped_reason: str | None
+    cancelled: bool = False
 
 
 def plan_run(entries: Sequence[VoEntry], request: PlanRequest) -> Plan:
@@ -215,8 +218,13 @@ def execute_run(
     clock: Callable[[], datetime],
     on_progress: Callable[[ProgressEvent], None],
     sleep: Callable[[float], None] = time.sleep,
+    should_stop: Callable[[], bool] = lambda: False,
 ) -> RunReport:
     """Generate the planned files and write one REAPER project per character.
+
+    - Cancellation: `should_stop()` is checked before each file; when True the run
+      stops (CANCELLED event, `RunReport.cancelled`); the file being generated
+      finishes and projects are still written for files generated so far.
 
     - Formats: `PREFERRED_FORMAT`; on `OutputFormatNotAllowedError` switch to
       `FALLBACK_FORMAT` for the rest of the run (FORMAT_FALLBACK event).
@@ -240,7 +248,7 @@ def execute_run(
     if missing:
         raise MissingVoiceError(missing)
     template = _read_template(request.template_path)
-    return _Run(plan, request, synthesizer, on_progress, sleep, template, clock()).execute()
+    return _Run(plan, request, synthesizer, on_progress, sleep, template, clock(), should_stop).execute()
 
 
 def _read_template(path: Path) -> str:
@@ -264,6 +272,7 @@ class _Run:
         sleep: Callable[[float], None],
         template: str,
         started_at: datetime,
+        should_stop: Callable[[], bool],
     ) -> None:
         self.plan = plan
         self.request = request
@@ -272,6 +281,8 @@ class _Run:
         self.sleep = sleep
         self.template = template
         self.started_at = started_at
+        self.should_stop = should_stop
+        self.cancelled = False
         self.format = PREFERRED_FORMAT
         self.used_fallback = False
         self.stopped_reason: str | None = None
@@ -284,12 +295,12 @@ class _Run:
     def execute(self) -> RunReport:
         for character in self.plan.characters:
             self._run_character(character)
-            if self.stopped_reason is not None:
+            if self.stopped_reason is not None or self.cancelled:
                 break
         skipped = tuple(e.file_name for c in self.plan.characters for e in c.skipped_existing)
         return RunReport(
             tuple(self.generated), skipped, tuple(self.failed), tuple(self.needs_review),
-            tuple(self.projects), self.used_fallback, self.stopped_reason,
+            tuple(self.projects), self.used_fallback, self.stopped_reason, self.cancelled,
         )
 
     def _emit(self, kind: ProgressKind, subject: str, detail: str = "") -> None:
@@ -303,6 +314,10 @@ class _Run:
         paths.audio_folder.mkdir(parents=True, exist_ok=True)
         items = []
         for planned in character.to_generate:
+            if self.should_stop():
+                self.cancelled = True
+                self._emit(ProgressKind.CANCELLED, "")
+                break
             try:
                 item = self._generate_file(planned, self.request.voices[name], paths)
             except (AuthenticationError, QuotaExceededError) as error:

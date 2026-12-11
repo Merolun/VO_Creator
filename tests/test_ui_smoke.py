@@ -66,7 +66,8 @@ class WindowTest(unittest.TestCase):
 
 class ClientFactoryTest(unittest.TestCase):
     def test_dev_flag_selects_fake_client(self) -> None:
-        synthesizer, designer = make_clients("", {FAKE_CLIENT_ENV_VAR: "1"})
+        synthesizer, designer, account = make_clients("", {FAKE_CLIENT_ENV_VAR: "1"})
+        self.assertIs(account, designer)
         self.assertIsInstance(synthesizer, FakeElevenLabs)
         self.assertIs(synthesizer, designer)
 

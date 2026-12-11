@@ -4,11 +4,12 @@ from collections import deque
 from dataclasses import dataclass
 
 from vo_creator.audio import SAMPLE_WIDTH_BYTES, pcm_to_wav
-from vo_creator.elevenlabs import OutputFormat, SynthesisResult, VoicePreview
+from vo_creator.elevenlabs import Credits, OutputFormat, SynthesisResult, VoicePreview
 from vo_creator.errors import ElevenLabsError, OutputFormatNotAllowedError
 
 DEFAULT_DURATION_SECONDS = 1.0
 DEFAULT_PREVIEW_COUNT = 3
+FAKE_CREDITS = Credits(used=1500, limit=10000)
 PREVIEW_SAMPLE_RATE = 24000
 
 
@@ -21,7 +22,7 @@ class FakeCall:
 
 
 class FakeElevenLabs:
-    """Implements `SpeechSynthesizer` and `VoiceDesigner`.
+    """Implements `SpeechSynthesizer`, `VoiceDesigner` and `AccountChecker` (credits are `FAKE_CREDITS`).
 
     Every call, including failed ones, is appended to `calls` before any error is raised.
     Synthesis returns silent PCM of `duration_seconds` at the format's sample rate.
@@ -100,6 +101,12 @@ class FakeElevenLabs:
         self._raise_queued_error()
         self._created_voices += 1
         return f"voice-{self._created_voices}"
+
+    def credits(self) -> Credits:
+        """See `AccountChecker.credits`."""
+        self.calls.append(FakeCall("credits", ()))
+        self._raise_queued_error()
+        return FAKE_CREDITS
 
     def _raise_queued_error(self) -> None:
         if self._queued_errors:

@@ -16,7 +16,8 @@ from typing import Any
 
 from vo_creator import existing, pipeline, spreadsheet
 from vo_creator.config import AppConfig, VoiceAssignment, default_config_path, load_config, save_config
-from vo_creator.elevenlabs import API_KEY_ENV_VAR, SpeechSynthesizer, VoiceDesigner, VoicePreview
+from vo_creator.elevenlabs import API_KEY_ENV_VAR, AccountChecker, Credits, SpeechSynthesizer, VoiceDesigner, VoicePreview
+from vo_creator.elevenlabs_account import ElevenLabsAccountClient
 from vo_creator.elevenlabs_tts import ElevenLabsSpeechClient
 from vo_creator.elevenlabs_voice_design import ElevenLabsVoiceDesignClient
 from vo_creator.errors import AuthenticationError, ConfigError, VoCreatorError
@@ -30,6 +31,7 @@ from vo_creator.ui_state import (
     build_plan_request,
     describe_error,
     folder_warnings,
+    format_credits,
     format_onomatopoeia,
     format_plan_summary,
     format_progress,
@@ -49,7 +51,10 @@ UNCHECKED_MARK = "☐"
 REVIEW_TAG = "review"
 NO_ASSETS_ROOT_WARNING = "Racine des assets non renseignée : les fichiers existants ne pourront pas être détectés."
 REVIEW_BACKGROUND = "#fff3c4"
-Clients = tuple[SpeechSynthesizer, VoiceDesigner]
+ONOMATOPOEIA_LINES = 10
+SHOW_ADVANCED = "Onomatopées (avancé) ▸"
+HIDE_ADVANCED = "Onomatopées (avancé) ▾"
+Clients = tuple[SpeechSynthesizer, VoiceDesigner, AccountChecker]
 ClientFactory = Callable[[str], Clients]
 
 
@@ -61,12 +66,13 @@ def make_clients(api_key: str, env: Mapping[str, str] = os.environ) -> Clients:
     """
     if env.get(FAKE_CLIENT_ENV_VAR):
         fake = FakeElevenLabs()
-        return fake, fake
+        return fake, fake, fake
     if any(char.isspace() for char in api_key):
         # A key pasted with extra text would otherwise fail deep in urllib as "Invalid header value".
         raise AuthenticationError("la clé contient des espaces ou des retours à la ligne : recollez uniquement la clé.")
     transport = UrllibTransport()
-    return ElevenLabsSpeechClient(api_key, transport), ElevenLabsVoiceDesignClient(api_key, transport)
+    return (ElevenLabsSpeechClient(api_key, transport), ElevenLabsVoiceDesignClient(api_key, transport),
+            ElevenLabsAccountClient(api_key, transport))
 
 
 class BackgroundRunner:
@@ -250,11 +256,34 @@ class App:
         scales.grid(row=6, column=1, sticky="w")
         for scale in INTENSITY_SCALES:
             ttk.Radiobutton(scales, text=f"1-{scale}", value=scale, variable=self._vars["scale"]).pack(side="left")
+        self._build_api_key(box)
+        self._build_advanced(box)
+
+    def _build_api_key(self, box: ttk.LabelFrame) -> None:
         ttk.Label(box, text="Clé API (non enregistrée)").grid(row=7, column=0, sticky="w")
-        ttk.Entry(box, textvariable=self._vars["api_key"], show="*", width=40).grid(row=7, column=1, sticky="w", padx=4)
-        ttk.Label(box, text="Onomatopées\n(mots-clés = sons | ...)").grid(row=8, column=0, sticky="nw")
-        self._onomatopoeia = tk.Text(box, width=60, height=6)
-        self._onomatopoeia.grid(row=8, column=1, padx=4, pady=2)
+        line = ttk.Frame(box)
+        line.grid(row=7, column=1, columnspan=2, sticky="w", padx=4)
+        ttk.Entry(line, textvariable=self._vars["api_key"], show="*", width=40).pack(side="left")
+        ttk.Button(line, text="Tester la clé", command=self._test_key).pack(side="left", padx=4)
+        self._key_status = tk.StringVar()
+        ttk.Label(line, textvariable=self._key_status).pack(side="left")
+
+    def _build_advanced(self, box: ttk.LabelFrame) -> None:
+        self._advanced_toggle = ttk.Button(box, text=SHOW_ADVANCED, command=self._toggle_advanced)
+        self._advanced_toggle.grid(row=8, column=0, sticky="nw", pady=2)
+        self._advanced = ttk.Frame(box)
+        hint = "Une règle par ligne : mots-clés = son | son | ...\nLa ligne « * = ... » donne le son par défaut."
+        ttk.Label(self._advanced, text=hint, justify="left").pack(anchor="w")
+        self._onomatopoeia = tk.Text(self._advanced, width=60, height=ONOMATOPOEIA_LINES)
+        self._onomatopoeia.pack(anchor="w")
+
+    def _toggle_advanced(self) -> None:
+        if self._advanced.winfo_ismapped():
+            self._advanced.grid_remove()
+            self._advanced_toggle.configure(text=SHOW_ADVANCED)
+            return
+        self._advanced.grid(row=8, column=1, columnspan=2, sticky="w", padx=4, pady=2)
+        self._advanced_toggle.configure(text=HIDE_ADVANCED)
 
     def _build_characters(self, parent: ttk.Frame) -> None:
         box = ttk.LabelFrame(parent, text="Personnages", padding=6)
@@ -274,8 +303,13 @@ class App:
 
     def _build_run(self, parent: ttk.Frame) -> None:
         ttk.Checkbutton(parent, text="Forcer la régénération", variable=self._vars["force"]).pack(anchor="w")
-        self._run_button = ttk.Button(parent, text="Planifier et générer", command=self._plan)
-        self._run_button.pack(anchor="w", pady=4)
+        buttons = ttk.Frame(parent)
+        buttons.pack(anchor="w", pady=4)
+        self._run_button = ttk.Button(buttons, text="Planifier et générer", command=self._plan)
+        self._run_button.pack(side="left")
+        self._cancel_button = ttk.Button(buttons, text="Annuler", command=self._cancel, state="disabled")
+        self._cancel_button.pack(side="left", padx=4)
+        self._cancel_event = threading.Event()
         self._progress = ttk.Progressbar(parent, mode="determinate")
         self._progress.pack(fill="x")
         self._log = tk.Text(parent, height=10, state="disabled")
@@ -320,9 +354,29 @@ class App:
         self._log.see("end")
         self._log.configure(state="disabled")
 
+    def _set_running(self, running: bool) -> None:
+        self._busy = running
+        self._run_button.configure(state="disabled" if running else "normal")
+        self._cancel_button.configure(state="normal" if running else "disabled")
+
+    def _cancel(self) -> None:
+        self._cancel_event.set()
+        self._cancel_button.configure(state="disabled")
+        self._write_log("Annulation demandée : arrêt après le fichier en cours...")
+
+    def _test_key(self) -> None:
+        self._key_status.set("Test en cours...")
+
+        def shown(credits: Credits) -> None:
+            self._key_status.set(format_credits(credits))
+
+        def failed(error: Exception) -> None:
+            self._key_status.set(f"❌ {describe_error(error)}")
+
+        self.run_job(lambda _emit: self.clients()[2].credits(), shown, failed)
+
     def _show_error(self, error: Exception) -> None:
-        self._busy = False
-        self._run_button.configure(state="normal")
+        self._set_running(False)
         messagebox.showerror(WINDOW_TITLE, describe_error(error))
 
     def _browse(self, key: str, kind: str) -> None:
@@ -446,12 +500,13 @@ class App:
         except VoCreatorError as error:
             self._show_error(error)
             return
-        self._busy = True
-        self._run_button.configure(state="disabled")
+        self._cancel_event.clear()
+        self._set_running(True)
         self._progress.configure(maximum=max(plan.total_files, 1), value=0)
 
         def work(emit: Callable[[Any], None]) -> pipeline.RunReport:
-            return pipeline.execute_run(plan, request, synthesizer, self._clock, emit)
+            return pipeline.execute_run(plan, request, synthesizer, self._clock, emit,
+                                        should_stop=self._cancel_event.is_set)
 
         self.run_job(work, self._finish, self._show_error, self._on_progress)
 
@@ -460,8 +515,7 @@ class App:
         self._write_log(format_progress(event))
 
     def _finish(self, report: pipeline.RunReport) -> None:
-        self._busy = False
-        self._run_button.configure(state="normal")
+        self._set_running(False)
         self._write_log(format_report(report))
         _show_report(self.root, report)
 

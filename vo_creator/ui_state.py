@@ -11,6 +11,7 @@ from pathlib import Path
 
 from vo_creator import errors
 from vo_creator.config import AppConfig
+from vo_creator.elevenlabs import Credits
 from vo_creator.models import INTENSITY_SCALES, OnomatopoeiaRule, PromptSettings, VoEntry
 from vo_creator.pipeline import (
     ExecutionRequest,
@@ -314,6 +315,7 @@ _EVENT_TEXT = {
     ProgressKind.FORMAT_FALLBACK: "Repli en WAV 24 kHz (le forfait refuse le 48 kHz)",
     ProgressKind.PROJECT_WRITTEN: "Projet écrit",
     ProgressKind.STOPPED: "Lot arrêté",
+    ProgressKind.CANCELLED: "Génération annulée",
 }
 
 
@@ -344,4 +346,11 @@ def format_report(report: RunReport) -> str:
         lines.append("Repli en WAV 24 kHz utilisé.")
     if report.stopped_reason:
         lines.append(f"Lot arrêté : {report.stopped_reason}")
+    if report.cancelled:
+        lines.append("Génération annulée par l'utilisateur : les fichiers restants n'ont pas été générés.")
     return "\n".join(lines)
+
+
+def format_credits(credits: Credits) -> str:
+    """Return the French result of a successful API key test."""
+    return f"✅ Clé valide : {credits.remaining:,} caractères restants sur {credits.limit:,}".replace(",", " ")

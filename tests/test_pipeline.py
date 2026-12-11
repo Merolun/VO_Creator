@@ -75,10 +75,12 @@ class PipelineCase(unittest.TestCase):
         request = PlanRequest(characters, folders, self.output, SETTINGS_5, force)
         return plan_run(self.entries, request)
 
-    def run_plan(self, plan: pipeline.Plan | None = None, voices=None, template=TEMPLATE_PATH) -> pipeline.RunReport:
+    def run_plan(self, plan: pipeline.Plan | None = None, voices=None, template=TEMPLATE_PATH,
+                 should_stop=lambda: False) -> pipeline.RunReport:
         voices = {"Testchar": "v-test", "Otherchar": "v-other"} if voices is None else voices
         request = ExecutionRequest(voices, template, self.output)
-        return execute_run(plan or self.plan(), request, self.client, self.clock, self.events.append, self.sleeps.append)
+        return execute_run(plan or self.plan(), request, self.client, self.clock, self.events.append,
+                           self.sleeps.append, should_stop)
 
     def run_folder(self, character: str = "Testchar") -> Path:
         return self.output / character / f"{character}_{STAMP}"
@@ -242,6 +244,21 @@ class RetryTest(PipelineCase):
         report = self.run_plan()
         self.assertEqual(len(report.failed), 7)
         self.assertEqual((report.generated, report.projects), ((), ()))
+
+
+class CancelTest(PipelineCase):
+    def test_cancel_stops_after_current_file_and_writes_project(self) -> None:
+        report = self.run_plan(self.plan(("Testchar", "Otherchar")),
+                               should_stop=lambda: ProgressKind.GENERATED in self.kinds())
+        self.assertEqual(report.generated, (TESTCHAR_FILES[0],))
+        self.assertTrue(report.cancelled)
+        self.assertIsNone(report.stopped_reason)
+        self.assertEqual(len(report.projects), 1)
+        self.assertEqual(self.kinds().count(ProgressKind.CANCELLED), 1)
+        self.assertEqual(self.client.synthesized_texts, TESTCHAR_TEXTS[:1])
+
+    def test_not_cancelled_by_default(self) -> None:
+        self.assertFalse(self.run_plan().cancelled)
 
 
 class StopTest(PipelineCase):

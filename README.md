@@ -17,10 +17,11 @@ Prérequis : **Windows**, **Python 3.13**, un compte **ElevenLabs** (clé API) e
 
 ```powershell
 git clone https://github.com/Merolun/VO_Creator.git
-cd VO_Creator
-pip install -r requirements.txt
-python -m vo_creator
 ```
+
+Puis **double-clique sur `Lancer VO Creator.bat`** : il installe la dépendance au premier lancement et ouvre le logiciel. En terminal : `pip install -r requirements.txt` puis `python -m vo_creator`.
+
+Le bouton **Tester la clé** vérifie ta clé ElevenLabs et affiche les crédits restants, sans en consommer.
 
 Pour découvrir l'interface **sans consommer de crédits** (le faux client génère du silence) :
 

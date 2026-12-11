@@ -21,13 +21,13 @@ Ce guide suit une génération complète, de l'installation jusqu'au rendu dans 
 ## 1. Installer
 
 1. Installe **Python 3.13** depuis [python.org](https://www.python.org/downloads/). Pendant l'installation, coche **« Add python.exe to PATH »**.
-2. Récupère le projet, puis installe sa seule dépendance (`openpyxl`, qui sert à lire les `.xlsx`) :
+2. Récupère le projet :
 
 ```powershell
 git clone https://github.com/Merolun/VO_Creator.git
-cd VO_Creator
-pip install -r requirements.txt
 ```
+
+Sa seule dépendance (`openpyxl`, qui sert à lire les `.xlsx`) s'installe toute seule au premier lancement par double-clic (étape 4). Pour l'installer à la main : `pip install -r requirements.txt`.
 
 ## 2. Préparer la clé ElevenLabs
 
@@ -39,6 +39,8 @@ setx ELEVENLABS_API_KEY "ta_cle_ici"
 ```
 
 Tu peux aussi la coller à chaque session dans le champ **Clé API** de la fenêtre. Elle n'est jamais écrite sur le disque.
+
+Le bouton **Tester la clé**, à côté du champ, vérifie la clé auprès d'ElevenLabs sans consommer de crédit et affiche les caractères restants sur ton forfait.
 
 > ⚠️ Colle **uniquement** la clé, sans espace ni retour à la ligne. Une clé qui en contient est refusée avec un message explicite.
 
@@ -74,9 +76,9 @@ Les en-têtes sont reconnus sans tenir compte de la casse ni des espaces en trop
 
 ## 4. Lancer le logiciel
 
-```powershell
-python -m vo_creator
-```
+**Double-clique sur `Lancer VO Creator.bat`**, à la racine du projet. Au premier lancement, il installe la dépendance (une fenêtre noire s'affiche quelques secondes), puis ouvre le logiciel. Tu peux créer un raccourci de ce fichier sur le Bureau (clic droit → Envoyer vers → Bureau).
+
+Depuis un terminal, la commande équivalente est `python -m vo_creator`.
 
 ![Fenêtre au premier lancement](images/01_fenetre_vide.png)
 
@@ -94,8 +96,10 @@ Utilise les boutons **Parcourir**. Ces réglages sont mémorisés pour la procha
 | **Dossier de sortie** | Où ranger les générations, **en dehors** de Wwise. | `V:\Sorties` |
 | **Onglet** | L'onglet à traiter. Il se charge **automatiquement** dès qu'il est choisi. Le bouton **Recharger** relit le tableur après une modification. | `Testchar` |
 | **Échelle d'intensité** | `1-5` ou `1-10`, selon l'échelle utilisée dans la colonne `MOOD INTENSITY`. | `1-5` |
-| **Clé API** | Pré-remplie si `ELEVENLABS_API_KEY` existe. | — |
-| **Onomatopées** | Le texte envoyé pour les lignes sans texte (format ci-dessous). | — |
+| **Clé API** | Pré-remplie si `ELEVENLABS_API_KEY` existe. **Tester la clé** affiche `✅ Clé valide : … caractères restants` ou la raison du refus. | — |
+| **Onomatopées (avancé)** | Repliées par défaut : clique sur le bouton pour les afficher. Le texte envoyé pour les lignes sans texte (format ci-dessous). Les valeurs par défaut conviennent dans la plupart des cas. | — |
+
+![Clé testée et onomatopées dépliées](images/04b_cle_et_onomatopees.png)
 
 **Format des onomatopées** : une règle par ligne, sous la forme `mots-clés = son | son | …`.
 
@@ -167,6 +171,8 @@ Le statut passe à `✅ Prêt`. Un personnage coché **sans voix** bloque la gé
 
    ![Génération terminée](images/06_generation_terminee.png)
 
+   Le bouton **Annuler**, à côté de « Planifier et générer », arrête la génération après le fichier en cours. Les fichiers déjà générés sont conservés et leur projet REAPER est écrit. Une relance plus tard ne génère que ce qui manque.
+
 4. Le **rapport** s'ouvre à la fin :
 
    ![Rapport de fin](images/07_rapport.png)
@@ -228,6 +234,7 @@ Ouvre le `.rpp` généré, depuis le bouton **Ouvrir dans REAPER** du rapport ou
 | Symptôme | Cause probable | Solution |
 |---|---|---|
 | « Clé API refusée… espaces ou retours à la ligne » | Du texte en trop a été collé dans le champ Clé API. | Vide le champ (Ctrl+A, Suppr) et recolle uniquement la clé. |
+| Le double-clic sur `Lancer VO Creator.bat` n'ouvre rien | Python absent du PATH, ou erreur au démarrage (masquée sans console). | Ouvre un terminal dans le dossier et lance `python -m vo_creator` pour voir le message. |
 | « Clé API refusée par ElevenLabs » | La clé est invalide ou a été révoquée. | Crée une nouvelle clé sur elevenlabs.io. |
 | Arrêt pour quota | Plus de crédits. | Recharge ton compte, puis relance : ce qui a déjà été généré ne sera pas refait. |
 | `(aucun)` dans la colonne Dossier | Mauvaise racine, ou nom de dossier différent du nom du personnage. | Corrige la racine, ou renomme le personnage pour qu'il corresponde au dossier. |
